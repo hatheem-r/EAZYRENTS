@@ -2,7 +2,7 @@
 # node:22 (Debian-based) rather than -slim/alpine because the app uses a native
 # module (bcrypt); the full image already has the toolchain, so the build "just
 # works". Once it's stable you'd slim this down with a multi-stage build.
-FROM node:22
+FROM node:25
 
 WORKDIR /app
 
