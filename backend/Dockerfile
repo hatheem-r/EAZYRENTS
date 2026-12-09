@@ -7,9 +7,11 @@ FROM node:22
 WORKDIR /app
 
 # Copy manifests first so this layer stays cached unless dependencies change.
-# (No package-lock.json is committed, so we use `npm install`, not `npm ci`.)
-COPY package.json ./
-RUN npm install
+# npm ci installs exactly what package-lock.json pins and fails if the lockfile
+# and package.json disagree. Dev dependencies are kept because the compose
+# migrate service runs node-pg-migrate from this image.
+COPY package.json package-lock.json ./
+RUN npm ci
 
 # Copy the rest of the source.
 COPY . .
