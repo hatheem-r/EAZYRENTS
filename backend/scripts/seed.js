@@ -33,6 +33,7 @@ async function main() {
         await client.query("DELETE FROM extension_requests")
         await client.query("DELETE FROM bookings")
         await client.query("DELETE FROM availability_blocks")
+        await client.query("DELETE FROM vehicle_photos")
         await client.query("DELETE FROM vehicles")
         await client.query("DELETE FROM users")
 
@@ -54,8 +55,8 @@ async function main() {
         // 3b. Vehicles
         async function insertVehicle(hostId, type, make, model, pricePerDay, city, description) {
             const result = await client.query(
-                `INSERT INTO vehicles (host_id, type, make, model, price_per_day, city, description, photos)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, '{}')
+                `INSERT INTO vehicles (host_id, type, make, model, price_per_day, city, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                  RETURNING id`,
                 [hostId, type, make, model, pricePerDay, city, description]
             )

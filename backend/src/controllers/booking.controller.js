@@ -1,9 +1,15 @@
 import * as bookingService from "../services/booking.service.js"
 import * as extensionService from "../services/extension.service.js"
+import { HttpError } from "../utils/httpError.js"
+import { MAX_LENGTH } from "../validation/limits.js"
 
 export async function create(req, res, next) {
     try {
         const idempotencyKey = req.get("Idempotency-Key") || undefined
+
+        if (idempotencyKey && idempotencyKey.length > MAX_LENGTH.idempotencyKey) {
+            throw new HttpError(400, `Idempotency-Key must be at most ${MAX_LENGTH.idempotencyKey} characters`)
+        }
 
         const booking = await bookingService.createBooking(req.user.id, {
             ...req.body,

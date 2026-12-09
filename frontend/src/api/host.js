@@ -28,8 +28,8 @@ export function uploadVehiclePhotos(vehicleId, fileList) {
   return uploadFiles(`/vehicles/${vehicleId}/photos`, formData)
 }
 
-export function deleteVehiclePhoto(vehicleId, url) {
-  return del(`/vehicles/${vehicleId}/photos`, { body: { url } })
+export function deleteVehiclePhoto(vehicleId, photoId) {
+  return del(`/vehicles/${vehicleId}/photos/${photoId}`)
 }
 
 export function listVehicleBlocks(vehicleId) {

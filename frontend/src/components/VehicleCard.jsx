@@ -11,7 +11,7 @@ function VehicleCard({ vehicle }) {
       <article className="vehicle-card__article">
         <div className="vehicle-card__media">
           {firstPhoto ? (
-            <img src={photoUrl(firstPhoto)} alt={`${make} ${model}`} />
+            <img src={photoUrl(firstPhoto.url)} alt={`${make} ${model}`} />
           ) : (
             <div className="vehicle-card__placeholder">
               <VehicleArt type={type} />

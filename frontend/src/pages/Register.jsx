@@ -135,6 +135,7 @@ function Register() {
                 id="register-name"
                 name="name"
                 type="text"
+                maxLength={100}
                 value={form.name}
                 onChange={handleChange}
                 autoComplete="name"
@@ -152,6 +153,7 @@ function Register() {
                 id="register-email"
                 name="email"
                 type="email"
+                maxLength={254}
                 value={form.email}
                 onChange={handleChange}
                 autoComplete="email"
@@ -169,6 +171,7 @@ function Register() {
                 id="register-password"
                 name="password"
                 type="password"
+                maxLength={72}
                 value={form.password}
                 onChange={handleChange}
                 autoComplete="new-password"

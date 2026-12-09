@@ -146,6 +146,7 @@ function VehicleForm({ initialValues, onSubmit, onCancel }) {
           id="vehicle-form-make"
           name="make"
           type="text"
+          maxLength={50}
           value={form.make}
           onChange={handleChange}
         />
@@ -162,6 +163,7 @@ function VehicleForm({ initialValues, onSubmit, onCancel }) {
           id="vehicle-form-model"
           name="model"
           type="text"
+          maxLength={50}
           value={form.model}
           onChange={handleChange}
         />
@@ -196,6 +198,7 @@ function VehicleForm({ initialValues, onSubmit, onCancel }) {
           id="vehicle-form-city"
           name="city"
           type="text"
+          maxLength={100}
           value={form.city}
           onChange={handleChange}
         />
@@ -214,6 +217,7 @@ function VehicleForm({ initialValues, onSubmit, onCancel }) {
           id="vehicle-form-description"
           name="description"
           rows="3"
+          maxLength={2000}
           placeholder="Seats, fuel type, quirks, what trips it's best for…"
           value={form.description}
           onChange={handleChange}
