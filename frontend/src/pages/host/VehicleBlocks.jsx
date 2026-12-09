@@ -214,6 +214,7 @@ function VehicleBlocks() {
                   id="block-reason"
                   name="reason"
                   type="text"
+                  maxLength={200}
                   value={reason}
                   onChange={(event) => setReason(event.target.value)}
                 />

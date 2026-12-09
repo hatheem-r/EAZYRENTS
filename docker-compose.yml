@@ -35,11 +35,10 @@ services:
     environment:
       PORT: 3000
       DATABASE_URL: postgres://eazyrents:eazyrents_dev_password@db:5432/eazyrents
-      JWT_SECRET: dev_super_secret_change_me
+      JWT_SECRET: dev_only_secret_change_me_in_production_0123456789
       JWT_EXPIRES_IN: 7d
       CORS_ORIGIN: http://localhost:8080
       NODE_ENV: production
-      # OPENAI_API_KEY: sk-...   # optional — leave unset; only /chat needs it
     ports:
       - "3000:3000"
     volumes:

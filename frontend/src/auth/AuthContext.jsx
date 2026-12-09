@@ -50,8 +50,6 @@ export function AuthProvider({ children }) {
     localStorage.setItem(USER_KEY, JSON.stringify(user))
     setState({ user, token, sessionExpired: false })
 
-    console.log('Logged in user:', user)
-
     return user
   }
 
@@ -61,7 +59,6 @@ export function AuthProvider({ children }) {
   }
 
   function logout() {
-    console.log('Logging out user:', state.user)
     clearToken()
     localStorage.removeItem(USER_KEY)
     setState({ user: null, token: null, sessionExpired: false })

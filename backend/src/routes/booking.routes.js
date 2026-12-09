@@ -23,6 +23,9 @@ const idParamSchema = z.object({
     id: z.string().uuid(),
 })
 
+// Duration limits (1 to 90 days in total) are checked in the service, by the
+// same rule that checks new bookings, because they depend on the booking's
+// current start.
 const requestExtensionSchema = z.object({
     requestedEnd: z.string().datetime(),
 })

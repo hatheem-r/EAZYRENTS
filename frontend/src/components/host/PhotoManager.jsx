@@ -79,13 +79,13 @@ function PhotoManager({ vehicle, onChanged }) {
     }
   }
 
-  async function handleDeletePhoto(url) {
+  async function handleDeletePhoto(photoId) {
     if (!(await confirm('Remove this photo?', { confirmLabel: 'Remove photo' }))) return
 
     setDeleteError('')
 
     try {
-      await deleteVehiclePhoto(vehicle.id, url)
+      await deleteVehiclePhoto(vehicle.id, photoId)
       onChanged()
     } catch (err) {
       if (err instanceof ApiError) {
@@ -123,13 +123,13 @@ function PhotoManager({ vehicle, onChanged }) {
 
           {photos.length > 0 && (
             <ul className="photo-manager__list">
-              {photos.map((url) => (
-                <li key={url}>
-                  <img src={photoUrl(url)} alt={`${vehicle.make} ${vehicle.model} photo`} />
+              {photos.map((photo) => (
+                <li key={photo.id}>
+                  <img src={photoUrl(photo.url)} alt={`${vehicle.make} ${vehicle.model} photo`} />
                   <button
                     type="button"
                     className="btn btn--danger btn--small photo-manager__remove"
-                    onClick={() => handleDeletePhoto(url)}
+                    onClick={() => handleDeletePhoto(photo.id)}
                     aria-label={`Remove photo of ${vehicle.make} ${vehicle.model}`}
                   >
                     Remove

@@ -4,13 +4,14 @@ import { validate, validateQuery, validateParams } from "../middleware/validate.
 import { requireAuth, requireRole } from "../middleware/auth.js"
 import { uploadPhotos, verifyImageContent } from "../middleware/upload.js"
 import * as vehicleController from "../controllers/vehicle.controller.js"
+import { MAX_LENGTH } from "../validation/limits.js"
 
 const VEHICLE_TYPES = ["car", "van", "suv", "bike", "scooter", "tuktuk"]
 
 const listQuerySchema = z
     .object({
         type: z.enum(VEHICLE_TYPES).optional(),
-        city: z.string().min(1).optional(),
+        city: z.string().min(1).max(MAX_LENGTH.city).optional(),
         minPrice: z.coerce.number().min(0).optional(),
         maxPrice: z.coerce.number().min(0).optional(),
         page: z.coerce.number().int().positive().optional(),
@@ -30,45 +31,50 @@ const blockParamsSchema = z.object({
     blockId: z.string().uuid(),
 })
 
+const photoParamsSchema = z.object({
+    id: z.string().uuid(),
+    photoId: z.string().uuid(),
+})
+
 const createBlockSchema = z
     .object({
         startDate: z.string().datetime(),
         endDate: z.string().datetime(),
-        reason: z.string().optional(),
+        reason: z.string().trim().max(MAX_LENGTH.blockReason).optional(),
     })
     .refine((data) => new Date(data.endDate) > new Date(data.startDate), {
         message: "endDate must be after startDate",
         path: ["endDate"],
     })
 
+// Matches numeric(10,2) in the database.
+const MAX_PRICE_PER_DAY = 99_999_999.99
+
+// No "photos" here: a photo can only be added by uploading a file to
+// POST /vehicles/:id/photos. Unknown fields are stripped by zod.
 const createVehicleSchema = z.object({
     type: z.enum(VEHICLE_TYPES),
-    make: z.string().min(1),
-    model: z.string().min(1),
-    price_per_day: z.number().positive(),
-    city: z.string().min(1),
-    description: z.string().optional(),
-    photos: z.array(z.string()).optional(),
+    make: z.string().trim().min(1).max(MAX_LENGTH.make),
+    model: z.string().trim().min(1).max(MAX_LENGTH.model),
+    price_per_day: z.number().positive().max(MAX_PRICE_PER_DAY),
+    city: z.string().trim().min(1).max(MAX_LENGTH.city),
+    description: z.string().max(MAX_LENGTH.description).optional(),
 })
 
 const updateVehicleSchema = z
     .object({
         type: z.enum(VEHICLE_TYPES).optional(),
-        make: z.string().min(1).optional(),
-        model: z.string().min(1).optional(),
-        price_per_day: z.number().positive().optional(),
-        city: z.string().min(1).optional(),
-        description: z.string().optional(),
-        // "photos" is deliberately not accepted here — photo array changes only
-        // happen through POST/DELETE /:id/photos, which manage on-disk files too.
+        make: z.string().trim().min(1).max(MAX_LENGTH.make).optional(),
+        model: z.string().trim().min(1).max(MAX_LENGTH.model).optional(),
+        price_per_day: z.number().positive().max(MAX_PRICE_PER_DAY).optional(),
+        city: z.string().trim().min(1).max(MAX_LENGTH.city).optional(),
+        description: z.string().max(MAX_LENGTH.description).optional(),
+        // Photos are managed only through POST /:id/photos and
+        // DELETE /:id/photos/:photoId, which handle the files too.
     })
     .refine((data) => Object.keys(data).length > 0, {
         message: "request body must include at least one field",
     })
-
-const deletePhotoSchema = z.object({
-    url: z.string().startsWith("/uploads/"),
-})
 
 const router = Router()
 
@@ -108,11 +114,10 @@ router.post(
     vehicleController.uploadPhotos
 )
 router.delete(
-    "/:id/photos",
+    "/:id/photos/:photoId",
     requireAuth,
     requireRole("host"),
-    validateParams(idParamSchema),
-    validate(deletePhotoSchema),
+    validateParams(photoParamsSchema),
     vehicleController.deletePhoto
 )
 

@@ -1,4 +1,4 @@
-import { query, pool } from "../db/index.js"
+import { query, withVehicleLock, insertAudit } from "../db/index.js"
 import { HttpError } from "../utils/httpError.js"
 import * as storage from "../storage/localStorage.js"
 import logger from "../logger.js"
@@ -7,32 +7,51 @@ const DEFAULT_LIMIT = 12
 const MAX_LIMIT = 50
 const DEFAULT_PAGE = 1
 const MAX_PHOTOS_PER_VEHICLE = 10
-// "photos" is deliberately excluded — the photo array is only ever changed via
-// addVehiclePhotos/removeVehiclePhoto, never through the general update endpoint.
+// Photos are not a vehicle field. They live in vehicle_photos and change only
+// through addVehiclePhotos/removeVehiclePhoto.
 const UPDATABLE_FIELDS = ["type", "make", "model", "price_per_day", "city", "description"]
 
+// A vehicle's photos as [{ id, url }], oldest first. Used in every query that
+// returns vehicles, against a vehicles row aliased "v".
+const PHOTOS_JSON = `COALESCE(
+    (SELECT json_agg(json_build_object('id', p.id, 'url', p.url) ORDER BY p.created_at, p.id)
+     FROM vehicle_photos p
+     WHERE p.vehicle_id = v.id),
+    '[]'::json
+) AS photos`
+
+// city is matched with ILIKE for case-insensitivity only. Escape the LIKE
+// wildcards so "%" or "_" in a search are taken literally.
+function escapeLike(value) {
+    return value.replace(/[\\%_]/g, "\\$&")
+}
+
+function notFound() {
+    return new HttpError(404, "vehicle not found")
+}
+
 export async function listVehicles({ type, city, minPrice, maxPrice, page, limit } = {}) {
-    const conditions = ["status = 'active'"]
+    const conditions = ["v.status = 'active'"]
     const params = []
 
     if (type !== undefined) {
         params.push(type)
-        conditions.push(`type = $${params.length}`)
+        conditions.push(`v.type = $${params.length}`)
     }
 
     if (city !== undefined) {
-        params.push(city)
-        conditions.push(`city ILIKE $${params.length}`)
+        params.push(escapeLike(city))
+        conditions.push(`v.city ILIKE $${params.length} ESCAPE '\\'`)
     }
 
     if (minPrice !== undefined) {
         params.push(minPrice)
-        conditions.push(`price_per_day >= $${params.length}`)
+        conditions.push(`v.price_per_day >= $${params.length}`)
     }
 
     if (maxPrice !== undefined) {
         params.push(maxPrice)
-        conditions.push(`price_per_day <= $${params.length}`)
+        conditions.push(`v.price_per_day <= $${params.length}`)
     }
 
     const whereClause = `WHERE ${conditions.join(" AND ")}`
@@ -42,14 +61,15 @@ export async function listVehicles({ type, city, minPrice, maxPrice, page, limit
     const offset = (safePage - 1) * safeLimit
 
     const rowsResult = await query(
-        `SELECT * FROM vehicles
+        `SELECT v.*, ${PHOTOS_JSON}
+         FROM vehicles v
          ${whereClause}
-         ORDER BY created_at DESC
+         ORDER BY v.created_at DESC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, safeLimit, offset]
     )
 
-    const countResult = await query(`SELECT COUNT(*) FROM vehicles ${whereClause}`, params)
+    const countResult = await query(`SELECT COUNT(*) FROM vehicles v ${whereClause}`, params)
 
     return {
         vehicles: rowsResult.rows,
@@ -85,7 +105,10 @@ export async function getVehicleFacets() {
 
 export async function listHostVehicles(hostId) {
     const result = await query(
-        `SELECT * FROM vehicles WHERE host_id = $1 AND status = 'active' ORDER BY created_at DESC`,
+        `SELECT v.*, ${PHOTOS_JSON}
+         FROM vehicles v
+         WHERE v.host_id = $1 AND v.status = 'active'
+         ORDER BY v.created_at DESC`,
         [hostId]
     )
 
@@ -96,7 +119,7 @@ export async function listVehicleBlocks(hostId, vehicleId) {
     const ownership = await query(`SELECT 1 FROM vehicles WHERE id = $1 AND host_id = $2`, [vehicleId, hostId])
 
     if (ownership.rowCount === 0) {
-        throw new HttpError(404, "vehicle not found")
+        throw notFound()
     }
 
     const result = await query(
@@ -112,82 +135,101 @@ export async function listVehicleBlocks(hostId, vehicleId) {
 }
 
 export async function createBlock(hostId, vehicleId, { startDate, endDate, reason }) {
-    const client = await pool.connect()
-
     try {
-        await client.query("BEGIN")
+        return await withVehicleLock(vehicleId, async (client, vehicle) => {
+            if (vehicle.host_id !== hostId || vehicle.status !== "active") {
+                throw notFound()
+            }
 
-        const vehicleResult = await client.query(
-            `SELECT id FROM vehicles WHERE id = $1 AND host_id = $2 AND status = 'active' FOR UPDATE`,
-            [vehicleId, hostId]
-        )
+            const bookingConflict = await client.query(
+                `SELECT 1 FROM bookings
+                 WHERE vehicle_id = $1 AND status IN ('confirmed', 'active') AND period && tstzrange($2, $3)
+                 LIMIT 1`,
+                [vehicleId, startDate, endDate]
+            )
 
-        if (vehicleResult.rowCount === 0) {
-            throw new HttpError(404, "vehicle not found")
-        }
+            if (bookingConflict.rows[0]) {
+                throw new HttpError(409, "dates conflict with an existing booking")
+            }
 
-        const bookingConflict = await client.query(
-            `SELECT 1 FROM bookings
-             WHERE vehicle_id = $1 AND status IN ('confirmed', 'active') AND period && tstzrange($2, $3)
-             LIMIT 1`,
-            [vehicleId, startDate, endDate]
-        )
+            const blockResult = await client.query(
+                `INSERT INTO availability_blocks (vehicle_id, period, reason)
+                 VALUES ($1, tstzrange($2, $3), $4)
+                 RETURNING id, lower(period) AS start_date, upper(period) AS end_date, reason`,
+                [vehicleId, startDate, endDate, reason ?? null]
+            )
 
-        if (bookingConflict.rows[0]) {
-            throw new HttpError(409, "dates conflict with an existing booking")
-        }
+            const block = blockResult.rows[0]
 
-        const blockResult = await client.query(
-            `INSERT INTO availability_blocks (vehicle_id, period, reason)
-             VALUES ($1, tstzrange($2, $3), $4)
-             RETURNING id, lower(period) AS start_date, upper(period) AS end_date, reason`,
-            [vehicleId, startDate, endDate, reason ?? null]
-        )
+            await insertAudit(client, {
+                actorId: hostId,
+                action: "block.created",
+                entityType: "block",
+                entityId: block.id,
+                details: { vehicleId, period: { startDate, endDate } },
+            })
 
-        const block = blockResult.rows[0]
-
-        await client.query(
-            `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details)
-             VALUES ($1, $2, $3, $4, $5)`,
-            [hostId, "block.created", "block", block.id, JSON.stringify({ vehicleId, period: { startDate, endDate } })]
-        )
-
-        await client.query("COMMIT")
-
-        return block
+            return block
+        })
     } catch (err) {
-        await client.query("ROLLBACK")
-
         if (err.code === "23P01") {
             throw new HttpError(409, "dates overlap an existing block")
         }
 
         throw err
-    } finally {
-        client.release()
     }
 }
 
-export async function deleteBlock(hostId, blockId) {
-    const result = await query(
-        `DELETE FROM availability_blocks ab
-         USING vehicles v
-         WHERE ab.id = $1 AND v.id = ab.vehicle_id AND v.host_id = $2
-         RETURNING ab.id`,
-        [blockId, hostId]
+export async function deleteBlock(hostId, vehicleId, blockId) {
+    return withVehicleLock(vehicleId, async (client, vehicle) => {
+        if (vehicle.host_id !== hostId) {
+            throw new HttpError(404, "block not found")
+        }
+
+        const result = await client.query(
+            `DELETE FROM availability_blocks
+             WHERE id = $1 AND vehicle_id = $2
+             RETURNING id, lower(period) AS start_date, upper(period) AS end_date`,
+            [blockId, vehicleId]
+        )
+
+        const block = result.rows[0]
+
+        if (!block) {
+            throw new HttpError(404, "block not found")
+        }
+
+        await insertAudit(client, {
+            actorId: hostId,
+            action: "block.deleted",
+            entityType: "block",
+            entityId: blockId,
+            details: { vehicleId, period: { startDate: block.start_date, endDate: block.end_date } },
+        })
+
+        return { id: block.id }
+    })
+}
+
+async function selectPhotos(client, vehicleId) {
+    const result = await client.query(
+        `SELECT id, url FROM vehicle_photos WHERE vehicle_id = $1 ORDER BY created_at, id`,
+        [vehicleId]
     )
 
-    if (result.rowCount === 0) {
-        throw new HttpError(404, "block not found")
+    return result.rows
+}
+
+async function deleteFiles(urls, context) {
+    for (const url of urls) {
+        try {
+            await storage.deleteImage(url)
+        } catch (err) {
+            // The database is the source of truth; an orphaned file is a
+            // cleanup problem, a row pointing at a missing file is a bug.
+            logger.error({ err, url }, context)
+        }
     }
-
-    await query(
-        `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [hostId, "block.deleted", "block", blockId, JSON.stringify({ blockId })]
-    )
-
-    return result.rows[0]
 }
 
 export async function addVehiclePhotos(hostId, vehicleId, files) {
@@ -195,93 +237,120 @@ export async function addVehiclePhotos(hostId, vehicleId, files) {
         throw new HttpError(400, "no files uploaded")
     }
 
-    const countResult = await query(`SELECT array_length(photos, 1) AS count FROM vehicles WHERE id = $1`, [
-        vehicleId,
-    ])
+    // Cheap early answer before writing anything to disk. The authoritative
+    // check runs again below, under the vehicle lock.
+    const precheck = await query(
+        `SELECT (SELECT count(*)::int FROM vehicle_photos WHERE vehicle_id = v.id) AS count
+         FROM vehicles v
+         WHERE v.id = $1 AND v.host_id = $2 AND v.status = 'active'`,
+        [vehicleId, hostId]
+    )
 
-    const currentCount = countResult.rows[0]?.count ?? 0
+    if (!precheck.rows[0]) {
+        throw notFound()
+    }
 
-    // small check-then-act race here is acceptable for a cap
-    if (currentCount + files.length > MAX_PHOTOS_PER_VEHICLE) {
+    if (precheck.rows[0].count + files.length > MAX_PHOTOS_PER_VEHICLE) {
         throw new HttpError(400, `maximum ${MAX_PHOTOS_PER_VEHICLE} photos per vehicle`)
     }
 
+    // Files cannot take part in the transaction, so write them first and
+    // remove them again if the transaction does not commit.
     const urls = []
 
-    for (const file of files) {
-        const saved = await storage.saveImage(file.buffer, file.detectedMimeType)
-        urls.push(saved.url)
-    }
-
-    const result = await query(
-        `UPDATE vehicles
-         SET photos = photos || $1::text[]
-         WHERE id = $2 AND host_id = $3 AND status = 'active'
-         RETURNING photos`,
-        [urls, vehicleId, hostId]
-    )
-
-    if (result.rowCount === 0) {
-        for (const url of urls) {
-            try {
-                await storage.deleteImage(url)
-            } catch (err) {
-                logger.error(err, "failed to clean up uploaded file after vehicle not found")
-            }
+    try {
+        for (const file of files) {
+            const saved = await storage.saveImage(file.buffer, file.detectedMimeType)
+            urls.push(saved.url)
         }
 
-        throw new HttpError(404, "vehicle not found")
+        return await withVehicleLock(vehicleId, async (client, vehicle) => {
+            if (vehicle.host_id !== hostId || vehicle.status !== "active") {
+                throw notFound()
+            }
+
+            const countResult = await client.query(
+                `SELECT count(*)::int AS count FROM vehicle_photos WHERE vehicle_id = $1`,
+                [vehicleId]
+            )
+
+            if (countResult.rows[0].count + urls.length > MAX_PHOTOS_PER_VEHICLE) {
+                throw new HttpError(400, `maximum ${MAX_PHOTOS_PER_VEHICLE} photos per vehicle`)
+            }
+
+            // clock_timestamp() advances per row, so photos keep upload order.
+            const inserted = await client.query(
+                `INSERT INTO vehicle_photos (vehicle_id, url, created_at)
+                 SELECT $1, url, clock_timestamp()
+                 FROM unnest($2::text[]) WITH ORDINALITY AS u(url, ord)
+                 ORDER BY ord
+                 RETURNING id`,
+                [vehicleId, urls]
+            )
+
+            await insertAudit(client, {
+                actorId: hostId,
+                action: "vehicle.photos_added",
+                entityType: "vehicle",
+                entityId: vehicleId,
+                details: { photoIds: inserted.rows.map((row) => row.id), urls },
+            })
+
+            return selectPhotos(client, vehicleId)
+        })
+    } catch (err) {
+        await deleteFiles(urls, "failed to clean up uploaded file after a failed photo upload")
+        throw err
     }
-
-    await query(
-        `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [hostId, "vehicle.photos_added", "vehicle", vehicleId, JSON.stringify({ urls })]
-    )
-
-    return result.rows[0].photos
 }
 
-export async function removeVehiclePhoto(hostId, vehicleId, url) {
-    const result = await query(
-        `UPDATE vehicles
-         SET photos = array_remove(photos, $1)
-         WHERE id = $2 AND host_id = $3 AND status = 'active'
-         RETURNING photos`,
-        [url, vehicleId, hostId]
-    )
+export async function removeVehiclePhoto(hostId, vehicleId, photoId) {
+    const { url, photos } = await withVehicleLock(vehicleId, async (client, vehicle) => {
+        if (vehicle.host_id !== hostId || vehicle.status !== "active") {
+            throw notFound()
+        }
 
-    if (result.rowCount === 0) {
-        throw new HttpError(404, "vehicle not found")
-    }
+        // The row, not a client-supplied URL, decides which file is deleted,
+        // and the row can only belong to this host's vehicle.
+        const deleted = await client.query(
+            `DELETE FROM vehicle_photos WHERE id = $1 AND vehicle_id = $2 RETURNING url`,
+            [photoId, vehicleId]
+        )
 
-    try {
-        await storage.deleteImage(url)
-    } catch (err) {
-        // DB is the source of truth; an orphaned file is a cleanup problem, a
-        // broken URL in the DB is a user-facing bug.
-        logger.error(err, "failed to delete vehicle photo file from storage")
-    }
+        if (!deleted.rows[0]) {
+            throw new HttpError(404, "photo not found")
+        }
 
-    await query(
-        `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [hostId, "vehicle.photo_removed", "vehicle", vehicleId, JSON.stringify({ url })]
-    )
+        await insertAudit(client, {
+            actorId: hostId,
+            action: "vehicle.photo_removed",
+            entityType: "vehicle",
+            entityId: vehicleId,
+            details: { photoId, url: deleted.rows[0].url },
+        })
 
-    return result.rows[0].photos
+        return { url: deleted.rows[0].url, photos: await selectPhotos(client, vehicleId) }
+    })
+
+    // Only after the commit: if the transaction had rolled back, the photo
+    // would still be listed and its file must still exist.
+    await deleteFiles([url], "failed to delete vehicle photo file from storage")
+
+    return photos
 }
 
 export async function getVehicleById(id) {
     const vehicleResult = await query(
-        `SELECT * FROM vehicles WHERE id = $1 AND status = 'active'`,
+        `SELECT v.*, ${PHOTOS_JSON}
+         FROM vehicles v
+         WHERE v.id = $1 AND v.status = 'active'`,
         [id]
     )
 
     const vehicle = vehicleResult.rows[0]
 
     if (!vehicle) {
-        throw new HttpError(404, "vehicle not found")
+        throw notFound()
     }
 
     const unavailableResult = await query(
@@ -301,17 +370,19 @@ export async function getVehicleById(id) {
     }
 }
 
+// Photos are deliberately not accepted here: they can only be added through
+// the upload endpoint, which stores the file and creates its row together.
 export async function createVehicle(hostId, data) {
-    const { type, make, model, price_per_day, city, description, photos } = data
+    const { type, make, model, price_per_day, city, description } = data
 
     const result = await query(
-        `INSERT INTO vehicles (host_id, type, make, model, price_per_day, city, description, photos)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `INSERT INTO vehicles (host_id, type, make, model, price_per_day, city, description)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING *`,
-        [hostId, type, make, model, price_per_day, city, description ?? null, photos ?? []]
+        [hostId, type, make, model, price_per_day, city, description ?? null]
     )
 
-    return result.rows[0]
+    return { ...result.rows[0], photos: [] }
 }
 
 export async function updateVehicle(hostId, vehicleId, data) {
@@ -328,37 +399,30 @@ export async function updateVehicle(hostId, vehicleId, data) {
     params.push(vehicleId, hostId)
 
     const result = await query(
-        `UPDATE vehicles
-         SET ${setClauses.join(", ")}
-         WHERE id = $${params.length - 1} AND host_id = $${params.length} AND status = 'active'
-         RETURNING *`,
+        `WITH v AS (
+            UPDATE vehicles
+            SET ${setClauses.join(", ")}
+            WHERE id = $${params.length - 1} AND host_id = $${params.length} AND status = 'active'
+            RETURNING *
+         )
+         SELECT v.*, ${PHOTOS_JSON} FROM v`,
         params
     )
 
     if (result.rowCount === 0) {
-        throw new HttpError(404, "vehicle not found")
+        throw notFound()
     }
 
     return result.rows[0]
 }
 
 export async function removeVehicle(hostId, vehicleId) {
-    const client = await pool.connect()
-
-    try {
-        await client.query("BEGIN")
-
-        const vehicleResult = await client.query(
-            `UPDATE vehicles
-             SET status = 'removed'
-             WHERE id = $1 AND host_id = $2 AND status = 'active'
-             RETURNING id`,
-            [vehicleId, hostId]
-        )
-
-        if (vehicleResult.rowCount === 0) {
-            throw new HttpError(404, "vehicle not found")
+    return withVehicleLock(vehicleId, async (client, vehicle) => {
+        if (vehicle.host_id !== hostId || vehicle.status !== "active") {
+            throw notFound()
         }
+
+        await client.query(`UPDATE vehicles SET status = 'removed' WHERE id = $1`, [vehicleId])
 
         // Policy: removing a vehicle only cancels bookings that haven't started yet.
         // Bookings already underway (status 'active', or 'confirmed' with a period
@@ -386,20 +450,16 @@ export async function removeVehicle(hostId, vehicleId) {
 
         const rejectedExtensions = rejectedResult.rows
 
-        await client.query(
-            `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details)
-             VALUES ($1, $2, $3, $4, $5)`,
-            [
-                hostId,
-                "vehicle.removed",
-                "vehicle",
-                vehicleId,
-                JSON.stringify({
-                    cancelledBookings: cancelledBookings.map((b) => b.id),
-                    rejectedExtensions: rejectedExtensions.map((r) => r.id),
-                }),
-            ]
-        )
+        await insertAudit(client, {
+            actorId: hostId,
+            action: "vehicle.removed",
+            entityType: "vehicle",
+            entityId: vehicleId,
+            details: {
+                cancelledBookings: cancelledBookings.map((b) => b.id),
+                rejectedExtensions: rejectedExtensions.map((r) => r.id),
+            },
+        })
 
         await client.query(
             `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, details)
@@ -408,13 +468,6 @@ export async function removeVehicle(hostId, vehicleId) {
             [hostId, JSON.stringify({ reason: "vehicle removed" }), cancelledBookings.map((b) => b.id)]
         )
 
-        await client.query("COMMIT")
-
         return { cancelledBookings: cancelledBookings.length }
-    } catch (err) {
-        await client.query("ROLLBACK")
-        throw err
-    } finally {
-        client.release()
-    }
+    })
 }

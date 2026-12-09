@@ -47,7 +47,7 @@ export async function createBlock(req, res, next) {
 
 export async function deleteBlock(req, res, next) {
     try {
-        await vehicleService.deleteBlock(req.user.id, req.params.blockId)
+        await vehicleService.deleteBlock(req.user.id, req.params.id, req.params.blockId)
         res.status(204).send()
     } catch (err) {
         next(err)
@@ -65,7 +65,7 @@ export async function uploadPhotos(req, res, next) {
 
 export async function deletePhoto(req, res, next) {
     try {
-        const photos = await vehicleService.removeVehiclePhoto(req.user.id, req.params.id, req.body.url)
+        const photos = await vehicleService.removeVehiclePhoto(req.user.id, req.params.id, req.params.photoId)
         res.status(200).json({ photos })
     } catch (err) {
         next(err)

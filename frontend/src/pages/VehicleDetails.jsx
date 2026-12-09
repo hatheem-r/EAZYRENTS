@@ -140,11 +140,11 @@ function VehicleDetails() {
             <ul className="vehicle-details__photos">
               {vehicle.photos.map((photo, index) => (
                 <li
-                  key={photo}
+                  key={photo.id}
                   className={index === 0 ? 'vehicle-details__photo--lead' : 'vehicle-details__photo'}
                 >
                   <figure>
-                    <img src={photoUrl(photo)} alt={`${vehicle.make} ${vehicle.model}`} />
+                    <img src={photoUrl(photo.url)} alt={`${vehicle.make} ${vehicle.model}`} />
                   </figure>
                 </li>
               ))}

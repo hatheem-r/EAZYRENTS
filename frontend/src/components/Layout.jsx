@@ -3,7 +3,6 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext.jsx'
 import { useApi } from '../hooks/useApi.js'
 import { listExtensionRequests } from '../api/host.js'
-import ChatWidget from './ChatWidget.jsx'
 
 function navLinkClassName({ isActive }) {
   return isActive ? 'nav-link nav-link--active' : 'nav-link'
@@ -127,7 +126,6 @@ function Layout() {
         </div>
       </footer>
 
-      <ChatWidget />
     </>
   )
 }
