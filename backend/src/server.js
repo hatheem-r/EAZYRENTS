@@ -1,4 +1,4 @@
-import "dotenv/config"
+import config from "./config.js"
 import express from "express"
 import helmet from "helmet"
 import cors from "cors"
@@ -17,8 +17,14 @@ import { UPLOADS_DIR } from "./storage/localStorage.js"
 
 const app = express()
 
+// Behind a load balancer every request arrives from the proxy's IP. Without
+// this, the rate limiters below would put every user in one shared bucket.
+// Set TRUST_PROXY to the exact number of proxies in front of the API; trusting
+// more hops than exist lets clients spoof their IP with X-Forwarded-For.
+app.set("trust proxy", config.TRUST_PROXY)
+
 app.use(helmet())
-app.use(cors({ origin: process.env.CORS_ORIGIN || "http://localhost:5173" }))
+app.use(cors({ origin: config.CORS_ORIGIN }))
 app.use(express.json())
 app.use(pinoHttp({ logger }))
 
@@ -61,9 +67,12 @@ app.use(errorHandler)
 
 let jobs = []
 
-const server = app.listen(process.env.PORT, () => {
-    logger.info(`🚀 listening on ${process.env.PORT}`)
-    jobs = startJobs()
+const server = app.listen(config.PORT, () => {
+    logger.info(`listening on ${config.PORT}`)
+
+    if (config.RUN_JOBS) {
+        jobs = startJobs()
+    }
 })
 
 let shuttingDown = false

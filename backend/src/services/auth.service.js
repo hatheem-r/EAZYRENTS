@@ -1,5 +1,6 @@
 import bcrypt from "bcrypt"
 import jwt from "jsonwebtoken"
+import config from "../config.js"
 import { query } from "../db/index.js"
 import { HttpError } from "../utils/httpError.js"
 
@@ -49,8 +50,8 @@ export async function login({ email, password }) {
 
     const token = jwt.sign(
         { sub: user.id, role: user.role },
-        process.env.JWT_SECRET,
-        { expiresIn: process.env.JWT_EXPIRES_IN }
+        config.JWT_SECRET,
+        { expiresIn: config.JWT_EXPIRES_IN }
     )
 
     return {
