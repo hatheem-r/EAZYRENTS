@@ -39,7 +39,6 @@ services:
       JWT_EXPIRES_IN: 7d
       CORS_ORIGIN: http://localhost:8080
       NODE_ENV: production
-      # OPENAI_API_KEY: sk-...   # optional — leave unset; only /chat needs it
     ports:
       - "3000:3000"
     volumes:
