@@ -90,7 +90,7 @@ The backend must be running with `CORS_ORIGIN=http://localhost:5173`. Seed the b
 
 ## Known limitations (deliberate, documented)
 
-- **Tokens in `localStorage`** — pragmatic for this scope; readable by JS, so an XSS hole could steal them. Upgrade path: httpOnly refresh-token cookies (backend roadmap).
+- **Tokens in `localStorage`** — pragmatic for this scope; readable by JS, so an XSS hole could steal them. Upgrade path: httpOnly refresh-token cookies (planned).
 - **"Extension requested" badge is session-local** — `/bookings/mine` doesn't yet expose pending extension requests, so the badge doesn't survive a refresh. Backend TODO noted in code.
 - **Active bookings on a removed vehicle** can link to a 404 details page until the rental completes (cancelled/completed bookings already render as plain text).
 - The host nav's pending-extension count duplicates the inbox fetch — candidate for a shared context or count endpoint.
